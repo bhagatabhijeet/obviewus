@@ -48,6 +48,8 @@ The executable is written to `desktop/build/bin/obviewus.exe`. Windows users nee
 
 An OKF bundle is a folder containing an `index.md` metadata document and Markdown concept files. Concept files use YAML frontmatter such as `id`, `title`, `type`, `description`, `tags`, `status`, and `trust`. Relative Markdown links between concept files become graph relationships.
 
+`index.md`, `log.md`, `readme.md`, and `agents.md` are always excluded from concept parsing. To skip additional files (drafts, notes, tooling docs), list their filenames under Preferences, separated by commas.
+
 ## Release
 
 Download the latest Windows build from the [GitHub releases page](https://github.com/bhagatabhijeet/obviewus/releases).
