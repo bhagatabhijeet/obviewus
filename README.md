@@ -11,6 +11,7 @@
 - Zoom, reset, search, and filter concepts
 - Read Markdown source and rendered preview
 - Read the rendered preview aloud with word highlighting and automatic scrolling
+- Optionally use an ElevenLabs voice for read aloud, configured from Preferences (desktop app)
 - View relationships created from Markdown links
 
 ## Web development
