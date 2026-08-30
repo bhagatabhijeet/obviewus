@@ -69,9 +69,12 @@ export function parseMarkdownConcept(fileName, markdown, index = 0) {
   return normalizeConcept(fileName, { ...frontmatter, body }, index)
 }
 
-export async function parseBundleFiles(files) {
+export const DEFAULT_IGNORED_FILES = ['index.md', 'log.md', 'readme.md', 'agents.md']
+
+export async function parseBundleFiles(files, extraIgnoredFiles = []) {
+  const ignored = new Set([...DEFAULT_IGNORED_FILES, ...extraIgnoredFiles.map((name) => name.trim().toLowerCase()).filter(Boolean)])
   const bundleFiles = Array.from(files)
-    .filter((file) => file.name.toLowerCase().endsWith('.md') && !['index.md', 'log.md', 'readme.md'].includes(file.name.toLowerCase()))
+    .filter((file) => file.name.toLowerCase().endsWith('.md') && !ignored.has(file.name.toLowerCase()))
 
   const parsed = await Promise.all(
     bundleFiles.map(async (file, index) => {

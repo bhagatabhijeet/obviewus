@@ -80,6 +80,7 @@ func (a *App) ChooseBundleFolder() (*BundleSelection, error) {
 type Config struct {
 	ElevenLabsAPIKey  string `json:"elevenLabsApiKey"`
 	ElevenLabsVoiceID string `json:"elevenLabsVoiceId"`
+	IgnoredFiles      string `json:"ignoredFiles"`
 }
 
 type SpeechAlignment struct {

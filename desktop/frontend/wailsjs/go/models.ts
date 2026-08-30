@@ -49,6 +49,7 @@ export namespace main {
 	export class Config {
 	    elevenLabsApiKey: string;
 	    elevenLabsVoiceId: string;
+	    ignoredFiles: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new Config(source);
@@ -58,6 +59,7 @@ export namespace main {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.elevenLabsApiKey = source["elevenLabsApiKey"];
 	        this.elevenLabsVoiceId = source["elevenLabsVoiceId"];
+	        this.ignoredFiles = source["ignoredFiles"];
 	    }
 	}
 	export class SpeechAlignment {

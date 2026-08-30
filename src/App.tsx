@@ -33,8 +33,12 @@ function getGraphLinks(concepts: Concept[]): string[][] {
   }).filter((edge) => edge.length === 2))
 }
 
-async function parseBundle(files: FileList): Promise<Concept[]> {
-  const imported = await parseBundleFiles(files)
+function loadIgnoredFileNames(): string[] {
+  return (localStorage.getItem('obviewus.ignoredFiles') ?? '').split(',').map((name) => name.trim()).filter(Boolean)
+}
+
+async function parseBundle(files: FileList, ignoredFiles: string[]): Promise<Concept[]> {
+  const imported = await parseBundleFiles(files, ignoredFiles)
   return imported
 }
 
@@ -307,6 +311,30 @@ function useSpeechControls() {
   }, [])
 }
 
+function usePreferencesPanel() {
+  useEffect(() => {
+    const button = Array.from(document.querySelectorAll<HTMLButtonElement>('.nav-item')).find((item) => item.textContent?.includes('Preferences'))
+    if (!button) return
+    const openPreferences = () => {
+      document.querySelector('.preferences-overlay')?.remove()
+      const overlay = document.createElement('div'); overlay.className = 'document-overlay preferences-overlay'
+      overlay.innerHTML = `<article class="document-modal preferences-modal"><button class="document-close" aria-label="Close preferences">×</button><div class="document-head"><div><span class="type-label">SETTINGS</span><h2>Preferences</h2></div></div><label class="preferences-field">Files to ignore when importing a bundle<input type="text" class="preferences-ignored" placeholder="notes.md, draft.md" /></label><p class="preferences-hint">index.md, log.md, readme.md, and agents.md are always ignored; list any other filenames to skip, separated by commas.</p><div class="preferences-actions"><button class="preferences-save">Save</button></div></article>`
+      document.body.appendChild(overlay)
+      const ignoredInput = overlay.querySelector<HTMLInputElement>('.preferences-ignored')!
+      ignoredInput.value = localStorage.getItem('obviewus.ignoredFiles') ?? ''
+      const close = () => overlay.remove()
+      overlay.addEventListener('click', (event) => { if (event.target === overlay || (event.target as HTMLElement).closest('.document-close')) close() })
+      overlay.querySelector('.preferences-save')?.addEventListener('click', () => {
+        localStorage.setItem('obviewus.ignoredFiles', ignoredInput.value.trim())
+        showViewerMessage('Preferences saved.')
+        close()
+      })
+    }
+    button.addEventListener('click', openPreferences)
+    return () => button.removeEventListener('click', openPreferences)
+  }, [])
+}
+
 function App() {
   const [selectedId, setSelectedId] = useState<string | null>(null); const [query, setQuery] = useState(''); const [activeType, setActiveType] = useState('All types'); const [view, setView] = useState<'graph' | 'list'>('graph'); const [showDetails, setShowDetails] = useState(true); const [concepts, setConcepts] = useState<Concept[]>([]); const [bundleName, setBundleName] = useState('No bundle selected'); const fileInput = useRef<HTMLInputElement>(null); const currentBundleFiles = useRef<File[]>([])
   const triggerBundleImport = async () => {
@@ -324,7 +352,7 @@ function App() {
           return
         }
 
-        const imported = await parseBundleFiles(files)
+        const imported = await parseBundleFiles(files, loadIgnoredFileNames())
         if (imported.length > 0) {
           setConcepts(imported)
           setSelectedId(imported[0].id)
@@ -349,7 +377,7 @@ function App() {
       const firstPath = files[0].webkitRelativePath
       if (firstPath) setBundleName(firstPath.split('/')[0])
       currentBundleFiles.current = Array.from(files)
-      const imported = await parseBundle(files)
+      const imported = await parseBundle(files, loadIgnoredFileNames())
       if (imported.length > 0) {
         setConcepts(imported)
         setSelectedId(imported[0].id)
@@ -360,10 +388,10 @@ function App() {
       event.target.value = ''
     }
   }
-  const openGitHubBundle = async (repositoryUrl: string) => { try { const bundle = await loadGitHubBundle(repositoryUrl); currentBundleFiles.current = bundle.files; const imported = await parseBundleFiles(bundle.files); if (!imported.length) throw new Error('This repository has no Markdown concept files. Add and push the OKF bundle, then try again.'); setBundleName(bundle.name); setConcepts(imported); setSelectedId(imported[0].id); setActiveType('All types'); setQuery('') } catch (error) { showViewerMessage(error instanceof Error ? error.message : 'Unable to open the GitHub bundle.') } }
-  const reloadGraph = async () => { if (!currentBundleFiles.current.length) { showViewerMessage('Open a bundle before reloading the graph.'); return } const imported = await parseBundleFiles(currentBundleFiles.current); setConcepts(imported); setSelectedId(imported[0]?.id ?? null); setActiveType('All types'); setQuery('') }
+  const openGitHubBundle = async (repositoryUrl: string) => { try { const bundle = await loadGitHubBundle(repositoryUrl); currentBundleFiles.current = bundle.files; const imported = await parseBundleFiles(bundle.files, loadIgnoredFileNames()); if (!imported.length) throw new Error('This repository has no Markdown concept files. Add and push the OKF bundle, then try again.'); setBundleName(bundle.name); setConcepts(imported); setSelectedId(imported[0].id); setActiveType('All types'); setQuery('') } catch (error) { showViewerMessage(error instanceof Error ? error.message : 'Unable to open the GitHub bundle.') } }
+  const reloadGraph = async () => { if (!currentBundleFiles.current.length) { showViewerMessage('Open a bundle before reloading the graph.'); return } const imported = await parseBundleFiles(currentBundleFiles.current, loadIgnoredFileNames()); setConcepts(imported); setSelectedId(imported[0]?.id ?? null); setActiveType('All types'); setQuery('') }
   const selected = concepts.find((concept) => concept.id === selectedId) ?? concepts[0]; const types = ['All types', ...Array.from(new Set(concepts.map((concept) => concept.type)))]
-  const filtered = useMemo(() => concepts.filter((concept) => (activeType === 'All types' || concept.type === activeType) && `${concept.title} ${concept.description} ${concept.tags.join(' ')}`.toLowerCase().includes(query.toLowerCase())), [activeType, concepts, query]); const visibleIds = new Set(filtered.map((concept) => concept.id)); const links = getGraphLinks(concepts); useMovableNodes(setConcepts, view); useGraphViewport(view); useBundleIdentity(bundleName); useAppFooter(); useReloadControl(reloadGraph); useExternalLinks(openGitHubBundle); useDocumentActions(concepts, bundleName); useSpeechControls()
+  const filtered = useMemo(() => concepts.filter((concept) => (activeType === 'All types' || concept.type === activeType) && `${concept.title} ${concept.description} ${concept.tags.join(' ')}`.toLowerCase().includes(query.toLowerCase())), [activeType, concepts, query]); const visibleIds = new Set(filtered.map((concept) => concept.id)); const links = getGraphLinks(concepts); useMovableNodes(setConcepts, view); useGraphViewport(view); useBundleIdentity(bundleName); useAppFooter(); useReloadControl(reloadGraph); useExternalLinks(openGitHubBundle); useDocumentActions(concepts, bundleName); useSpeechControls(); usePreferencesPanel()
   return <div className="app-shell"><aside className="sidebar"><div className="brand"><div className="brand-mark"><Sparkles size={16} /></div><span>obviewus</span><span className="version">OKF 0.2</span></div><div className="workspace-select"><div><span className="eyebrow">WORKSPACE</span><strong>commerce-bundle</strong></div><ChevronDown size={15} /></div><nav><button className="nav-item active"><Network size={17} />Graph overview</button><button className="nav-item"><BookOpen size={17} />All concepts <span className="nav-count">{concepts.length}</span></button><button className="nav-item"><List size={17} />Recent changes</button></nav><div className="sidebar-section"><span className="eyebrow">CONCEPT TYPES</span>{types.slice(1).map((type) => <button key={type} className="type-row" onClick={() => setActiveType(activeType === type ? 'All types' : type)}><i style={{ background: typeColors[type] ?? '#87909c' }} />{type}<span>{concepts.filter((concept) => concept.type === type).length}</span></button>)}</div><div className="sidebar-bottom"><button className="nav-item"><Settings2 size={17} />Preferences</button><div className="profile"><div className="avatar">AM</div><div><strong>Alex Morgan</strong><small>Local workspace</small></div><ChevronDown size={15} /></div></div></aside><main className="main-content"><header className="topbar"><div><span className="breadcrumb">WORKSPACES / <b>COMMERCE-BUNDLE</b></span><h1>Knowledge graph</h1></div><div className="top-actions"><button className="icon-button" title="Help"><CircleHelp size={18} /></button><button className="icon-button" title="GitHub"><Github size={18} /></button><button className="import-button" onClick={triggerBundleImport}><FileUp size={16} />Open bundle folder</button><input ref={fileInput} type="file" multiple webkitdirectory="" directory="" accept=".md" hidden onChange={handleBundleImport} /></div></header><section className="toolbar"><div className="search"><Search size={16} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search concepts, tags, descriptions..." /><kbd>/</kbd></div><div className="toolbar-divider" /><div className="filter"><Filter size={15} /><select value={activeType} onChange={(event) => setActiveType(event.target.value)}>{types.map((type) => <option key={type}>{type}</option>)}</select></div><div className="segmented"><button className={view === 'graph' ? 'selected' : ''} onClick={() => setView('graph')}><Network size={15} />Graph</button><button className={view === 'list' ? 'selected' : ''} onClick={() => setView('list')}><LayoutGrid size={15} />List</button></div><button className={`detail-toggle ${showDetails ? 'selected' : ''}`} onClick={() => setShowDetails(!showDetails)}><PanelRight size={16} /></button></section><div className={`content-grid ${showDetails ? '' : 'no-details'}`}><section className="canvas-panel">{view === 'graph' ? <div className="graph-canvas"><div className="canvas-label"><span>LIVE GRAPH</span><b>{filtered.length} concepts</b></div>{links.map(([source, target]) => { const a = concepts.find((concept) => concept.id === source); const b = concepts.find((concept) => concept.id === target); return a && b && visibleIds.has(source) && visibleIds.has(target) ? <svg key={`${source}-${target}`} className="edge"><line x1={`${a.x}%`} y1={`${a.y}%`} x2={`${b.x}%`} y2={`${b.y}%`} /></svg> : null })}{filtered.map((concept) => <button key={concept.id} className={`graph-node ${selectedId === concept.id ? 'selected' : ''}`} style={{ left: `${concept.x}%`, top: `${concept.y}%`, '--node-color': typeColors[concept.type] ?? '#87909c' } as React.CSSProperties} onClick={() => setSelectedId(concept.id)}><span className="node-dot" /><span className="node-label">{concept.title}</span><small>{concept.type}</small></button>)}<div className="graph-legend">{types.slice(1, 5).map((type) => <span key={type}><i style={{ background: typeColors[type] }} />{type}</span>)}</div><div className="zoom-controls"><button>+</button><span>100%</span><button>-</button><button>⌖</button></div></div> : <div className="concept-list">{filtered.map((concept) => <button className="list-row" key={concept.id} onClick={() => setSelectedId(concept.id)}><span className="list-icon" style={{ background: typeColors[concept.type] ?? '#87909c' }} /><span><strong>{concept.title}</strong><small>{concept.description}</small></span><em>{concept.type}</em><ChevronDown size={15} /></button>)}</div>}<footer className="canvas-footer"><span><span className="live-dot" />Synced just now</span><span>Drag to pan <b>·</b> Scroll to zoom</span></footer></section>{showDetails && selected && <aside className="details-panel"><div className="details-head"><span className="eyebrow">CONCEPT DETAILS</span><button className="close-button" onClick={() => setShowDetails(false)}><X size={17} /></button></div><div className="detail-title"><div className="large-icon" style={{ background: `${typeColors[selected.type] ?? '#87909c'}20`, color: typeColors[selected.type] ?? '#87909c' }}><Sparkles size={20} /></div><div><span className="type-label" style={{ color: typeColors[selected.type] ?? '#87909c' }}>{selected.type.toUpperCase()}</span><h2>{selected.title}</h2></div></div><p className="detail-description">{selected.description}</p><div className="badges"><span className={`badge ${selected.status}`}>{selected.status}</span><span className={`badge ${selected.trust}`}>{selected.trust}</span>{selected.stale && <span className="badge stale">stale</span>}</div><div className="detail-block"><span className="eyebrow">TAGS</span><div className="tags">{selected.tags.map((tag) => <span key={tag}>#{tag}</span>)}</div></div><div className="detail-block"><span className="eyebrow">PROVENANCE</span><div className="meta-row"><span>Generated by</span><strong>{selected.generated ?? 'Unknown'}</strong></div>{selected.resource && <div className="resource"><ExternalLink size={14} /><a href="#resource">{selected.resource}</a></div>}</div><div className="detail-block"><span className="eyebrow">DOCUMENT PREVIEW</span><div className="markdown-preview">{selected.body.split('\n').slice(0, 4).map((line, index) => <p key={index}>{line.replace(/^#+\s*/, '')}</p>)}</div></div><button className="open-doc">Open full document <ExternalLink size={15} /></button></aside>}</div></main></div>
 }
 
