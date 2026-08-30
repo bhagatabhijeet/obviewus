@@ -17,6 +17,37 @@ function asStringArray(value) {
   return []
 }
 
+function isHumanActor(actor) {
+  return typeof actor === 'string' && actor.startsWith('human:')
+}
+
+function asVerifiedEntries(value) {
+  if (Array.isArray(value)) return value.filter((entry) => entry && typeof entry === 'object')
+  if (value && typeof value === 'object') return [value]
+  return []
+}
+
+function deriveTrust(data) {
+  const entries = asVerifiedEntries(data.verified)
+  if (entries.length > 0) return entries.some((entry) => isHumanActor(entry.by)) ? 'human-reviewed' : 'machine-confirmed'
+  return asString(data.trust) ?? DEFAULT_TRUST
+}
+
+function deriveStale(data) {
+  const staleAfter = asString(data.stale_after)
+  if (staleAfter) {
+    const instant = new Date(staleAfter).getTime()
+    if (!Number.isNaN(instant)) return Date.now() >= instant
+  }
+  return data.stale === true || String(data.stale).toLowerCase() === 'true'
+}
+
+function deriveGenerated(data) {
+  const generatedField = data.generated
+  if (generatedField && typeof generatedField === 'object') return asString(generatedField.by)
+  return asString(generatedField)
+}
+
 function parseFrontmatter(markdown) {
   const match = markdown.match(/^---\s*\r?\n([\s\S]*?)\r?\n---\s*\r?\n?([\s\S]*)$/)
   if (!match) return { frontmatter: {}, body: markdown.trim() }
@@ -41,10 +72,11 @@ function normalizeConcept(fileName, data, index) {
   const description = asString(data.description) ?? DEFAULT_DESCRIPTION
   const tags = asStringArray(data.tags)
   const status = asString(data.status) ?? DEFAULT_STATUS
-  const trust = asString(data.trust) ?? DEFAULT_TRUST
-  const stale = data.stale === true || String(data.stale).toLowerCase() === 'true'
-  const generated = asString(data.generated)
+  const trust = deriveTrust(data)
+  const stale = deriveStale(data)
+  const generated = deriveGenerated(data)
   const resource = asString(data.resource)
+  const links = asStringArray(data.links)
   const body = asString(data.body) ?? ''
 
   return {
@@ -58,6 +90,7 @@ function normalizeConcept(fileName, data, index) {
     stale,
     generated,
     resource,
+    links,
     body,
     x: 15 + ((index * 29) % 75),
     y: 20 + ((index * 47) % 65),
@@ -66,15 +99,20 @@ function normalizeConcept(fileName, data, index) {
 
 export function parseMarkdownConcept(fileName, markdown, index = 0) {
   const { frontmatter, body } = parseFrontmatter(markdown)
-  return normalizeConcept(fileName, { ...frontmatter, body }, index)
+  const markdownLinks = Array.from(body.matchAll(/\]\(([^)#]+\.md)(?:#[^)]+)?\)/gi), (match) => match[1])
+  return normalizeConcept(fileName, { ...frontmatter, links: [...asStringArray(frontmatter.links), ...markdownLinks], body }, index)
 }
 
 export const DEFAULT_IGNORED_FILES = ['index.md', 'log.md', 'readme.md', 'agents.md']
 
+function baseName(fileName) {
+  return fileName.split('/').pop()?.toLowerCase() ?? fileName.toLowerCase()
+}
+
 export async function parseBundleFiles(files, extraIgnoredFiles = []) {
   const ignored = new Set([...DEFAULT_IGNORED_FILES, ...extraIgnoredFiles.map((name) => name.trim().toLowerCase()).filter(Boolean)])
   const bundleFiles = Array.from(files)
-    .filter((file) => file.name.toLowerCase().endsWith('.md') && !ignored.has(file.name.toLowerCase()))
+    .filter((file) => baseName(file.name).endsWith('.md') && !ignored.has(baseName(file.name)))
 
   const parsed = await Promise.all(
     bundleFiles.map(async (file, index) => {
