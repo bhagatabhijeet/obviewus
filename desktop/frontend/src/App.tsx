@@ -1,0 +1,300 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { BookOpen, ChevronDown, CircleHelp, ExternalLink, FileUp, Filter, GitBranch as Github, LayoutGrid, List, Network, PanelRight, Search, Settings2, BrainCircuit as Sparkles, X } from 'lucide-react'
+import { parseBundleFiles } from './kb-parser'
+import './App.css'
+import { ChooseBundleFolder } from '../wailsjs/go/main/App'
+
+declare module 'react' {
+  interface InputHTMLAttributes<T> {
+    webkitdirectory?: string
+    directory?: string
+  }
+}
+
+type Concept = { id: string; title: string; type: string; description: string; tags: string[]; status: string; trust: string; stale: boolean; generated?: string; resource?: string; links?: string[]; body: string; x: number; y: number }
+const sampleConcepts: Concept[] = [] /*
+  { id: 'datasets/commerce', title: 'Commerce warehouse', type: 'Dataset', description: 'Canonical commerce data products for analytics and reporting.', tags: ['commerce', 'warehouse'], status: 'stable', trust: 'human-reviewed', stale: false, generated: 'catalog-agent / 2.4', body: 'The shared commerce warehouse contains curated orders, customers, and product facts.', x: 50, y: 50 },
+  { id: 'tables/orders', title: 'Orders', type: 'Table', description: 'One row per completed customer order across all channels.', tags: ['revenue', 'core'], status: 'stable', trust: 'human-reviewed', stale: false, generated: 'catalog-agent / 2.4', resource: 'bigquery://commerce.orders', body: '# Schema\n\nOrder facts used by revenue reporting and customer analytics.', x: 28, y: 23 },
+  { id: 'tables/customers', title: 'Customers', type: 'Table', description: 'Customer identity and lifecycle attributes.', tags: ['identity', 'core'], status: 'stable', trust: 'machine-confirmed', stale: false, generated: 'pipeline / nightly', resource: 'bigquery://commerce.customers', body: '# Schema\n\nCustomer dimensions keyed by `customer_id`.', x: 72, y: 23 },
+  { id: 'metrics/revenue', title: 'Net revenue', type: 'Metric', description: 'Recognized revenue for a fiscal period, net of refunds.', tags: ['finance', 'kpi'], status: 'stable', trust: 'human-reviewed', stale: false, generated: 'finance-agent / 1.8', body: '# Definition\n\nNet revenue is the sum of completed orders minus refunds.', x: 20, y: 73 },
+  { id: 'metrics/retention', title: 'Customer retention', type: 'Metric', description: 'The share of customers who return within 90 days.', tags: ['growth', 'kpi'], status: 'draft', trust: 'unverified', stale: false, generated: 'analyst / draft', body: '# Definition\n\nA cohort metric for measuring repeat customer behavior.', x: 50, y: 86 },
+  { id: 'playbooks/monthly-close', title: 'Monthly close', type: 'Playbook', description: 'Checklist for validating the monthly commerce close.', tags: ['finance', 'operations'], status: 'stable', trust: 'machine-confirmed', stale: false, generated: 'process:finance-close', body: '# Steps\n\n1. Validate order completeness.\n2. Reconcile refunds.\n3. Publish revenue.', x: 80, y: 73 },
+  { id: 'references/refund-policy', title: 'Refund policy', type: 'Reference', description: 'Policy defining when a refund reduces recognized revenue.', tags: ['finance', 'policy'], status: 'stable', trust: 'human-reviewed', stale: false, generated: 'human:finance-team', body: '# Policy\n\nRefunds are recognized in the period they are approved.', x: 12, y: 48 },
+  { id: 'computations/revenue', title: 'Revenue computation', type: 'Attested Computation', description: 'Sanctioned SQL for computing net revenue.', tags: ['sql', 'attestation'], status: 'stable', trust: 'human-reviewed', stale: true, generated: 'revenue-agent / 3.1', body: '# Computation\n\n```sql\nSELECT SUM(total) FROM orders\n```', x: 88, y: 48 },
+*/
+const sampleLinks: string[][] = []
+const typeColors: Record<string, string> = { Dataset: '#f06b42', Table: '#4f8cff', Metric: '#d99a2b', Playbook: '#2caa88', Reference: '#a267d8', 'Attested Computation': '#e05b82' }
+
+function getGraphLinks(concepts: Concept[]): string[][] {
+  if (concepts === sampleConcepts) return sampleLinks
+  return concepts.flatMap((concept) => (concept.links ?? []).map((link) => {
+    const targetName = link.split('/').pop()?.replace(/\.md$/i, '')
+    const target = concepts.find((candidate) => candidate.id.split('/').pop() === targetName)
+    return target ? [concept.id, target.id] : []
+  }).filter((edge) => edge.length === 2))
+}
+
+async function parseBundle(files: FileList): Promise<Concept[]> {
+  const imported = await parseBundleFiles(files)
+  return imported
+}
+
+async function readDirectoryFiles(directoryHandle: FileSystemDirectoryHandle): Promise<File[]> {
+  const files: File[] = []
+
+  async function walk(handle: FileSystemDirectoryHandle) {
+    for await (const entry of handle.values()) {
+      if (entry.kind === 'file') {
+        files.push(await entry.getFile())
+      } else if (entry.kind === 'directory') {
+        await walk(entry)
+      }
+    }
+  }
+
+  await walk(directoryHandle)
+  return files
+}
+
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#039;')
+}
+
+function renderMarkdownPreview(markdown: string): string {
+  const lines = markdown.replace(/\r\n/g, '\n').split('\n')
+  const result: string[] = []
+  let inCode = false
+  let codeBuffer: string[] = []
+
+  const flushCode = () => {
+    if (!inCode) return
+    result.push(`<pre class="md-code-block">${escapeHtml(codeBuffer.join('\n'))}</pre>`)
+    codeBuffer = []
+    inCode = false
+  }
+
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim()
+    if (trimmed.startsWith('```')) {
+      if (inCode) {
+        flushCode()
+      } else {
+        inCode = true
+        codeBuffer = []
+      }
+      continue
+    }
+
+    if (inCode) {
+      codeBuffer.push(rawLine)
+      continue
+    }
+
+    if (/^#{1,3}\s+/.test(rawLine)) {
+      const level = rawLine.match(/^#+/)?.[0].length ?? 1
+      const text = rawLine.replace(/^#+\s*/, '')
+      result.push(`<h${level}>${text}</h${level}>`)
+      continue
+    }
+
+    if (/^[-*]\s+/.test(rawLine)) {
+      result.push(`<li>${rawLine.replace(/^[-*]\s+/, '')}</li>`)
+      continue
+    }
+
+    if (!trimmed) {
+      if (result.length && result[result.length - 1] !== '<p></p>') {
+        result.push('<p></p>')
+      }
+      continue
+    }
+
+    result.push(`<p>${rawLine.replace(/`([^`]+)`/g, '<code>$1</code>')}</p>`)
+  }
+
+  flushCode()
+
+  return result.join('')
+    .replace(/<p><\/p>/g, '')
+    .replace(/<li>(.*?)<\/li>/g, '<ul><li>$1</li></ul>')
+    .replace(/<p>\s*<ul>/g, '<ul>')
+    .replace(/<\/ul>\s*<\/p>/g, '</ul>')
+}
+
+function useMovableNodes(setConcepts: React.Dispatch<React.SetStateAction<Concept[]>>, view: 'graph' | 'list') {
+  useEffect(() => {
+    const canvas = document.querySelector<HTMLElement>('.graph-canvas'); if (!canvas) return
+    let activeTitle: string | null = null
+    const move = (event: PointerEvent) => { if (!activeTitle) return; const rect = canvas.getBoundingClientRect(); const x = Math.max(5, Math.min(95, ((event.clientX - rect.left) / rect.width) * 100)); const y = Math.max(8, Math.min(92, ((event.clientY - rect.top) / rect.height) * 100)); setConcepts((items) => items.map((item) => item.title === activeTitle ? { ...item, x, y } : item)) }
+    const start = (event: PointerEvent) => { const node = (event.target as HTMLElement).closest<HTMLButtonElement>('.graph-node'); if (!node) return; activeTitle = node.querySelector('.node-label')?.textContent ?? null; node.classList.add('dragging') }
+    const end = () => { canvas.querySelector('.dragging')?.classList.remove('dragging'); activeTitle = null }
+    canvas.addEventListener('pointerdown', start); canvas.addEventListener('pointermove', move); canvas.addEventListener('pointerup', end); canvas.addEventListener('pointercancel', end)
+    return () => { canvas.removeEventListener('pointerdown', start); canvas.removeEventListener('pointermove', move); canvas.removeEventListener('pointerup', end); canvas.removeEventListener('pointercancel', end) }
+  }, [setConcepts, view])
+}
+
+function useBundleIdentity(bundleName: string) {
+  useEffect(() => {
+    const bundleLabel = document.querySelector<HTMLElement>('.workspace-select strong')
+    const bundleEyebrow = document.querySelector<HTMLElement>('.workspace-select .eyebrow')
+    const breadcrumb = document.querySelector<HTMLElement>('.breadcrumb b')
+    const profileName = document.querySelector<HTMLElement>('.profile strong')
+    const profileContext = document.querySelector<HTMLElement>('.profile small')
+    if (bundleLabel) bundleLabel.textContent = bundleName
+    if (bundleEyebrow) bundleEyebrow.textContent = 'BUNDLE FOLDER'
+    if (breadcrumb) breadcrumb.textContent = bundleName.toUpperCase()
+    if (profileName) profileName.textContent = 'Workspace owner'
+    if (profileContext) profileContext.textContent = 'Local viewer'
+  }, [bundleName])
+}
+
+function useAppFooter() {
+  useEffect(() => {
+    document.querySelector('.profile')?.remove()
+    const footer = document.createElement('footer')
+    footer.className = 'app-footer'
+    footer.textContent = 'obviewus v0.1.0'
+    document.body.appendChild(footer)
+    return () => footer.remove()
+  }, [])
+}
+
+async function loadGitHubBundle(repositoryUrl: string): Promise<{ name: string; files: File[] }> {
+  const parsedUrl = new URL(repositoryUrl)
+  const [owner, repository] = parsedUrl.pathname.split('/').filter(Boolean)
+  if (!owner || !repository) throw new Error('Use a GitHub repository URL such as https://github.com/owner/repository')
+  const repositoryName = repository.replace(/\.git$/i, '')
+  const apiResponse = await fetch(`https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repositoryName)}/git/trees/HEAD?recursive=1`, { headers: { Accept: 'application/vnd.github+json' } })
+  if (!apiResponse.ok) throw new Error('The repository is unavailable or requires authentication.')
+  const tree = (await apiResponse.json() as { tree?: Array<{ path: string; type: string }> }).tree ?? []
+  const markdownPaths = tree.filter((entry) => entry.type === 'blob' && entry.path.toLowerCase().endsWith('.md')).map((entry) => entry.path)
+  const files = await Promise.all(markdownPaths.map(async (path) => new File([await (await fetch(`https://raw.githubusercontent.com/${owner}/${repositoryName}/${path}`)).text()], path, { type: 'text/markdown' })))
+  return { name: `${owner}/${repositoryName}`, files }
+}
+
+function showViewerMessage(message: string) {
+  document.querySelector('.viewer-message')?.remove()
+  const notice = document.createElement('div')
+  notice.className = 'viewer-message'
+  notice.textContent = message
+  document.body.appendChild(notice)
+  window.setTimeout(() => notice.remove(), 5000)
+}
+
+function useExternalLinks(onOpenRepository: (url: string) => void) {
+  useEffect(() => {
+    const githubButton = document.querySelector<HTMLButtonElement>('.icon-button[title="GitHub"]')
+    if (!githubButton) return
+    githubButton.classList.add('github-bundle-button')
+    const buttonLabel = document.createElement('span')
+    buttonLabel.textContent = 'Open bundle on GitHub'
+    githubButton.appendChild(buttonLabel)
+    const openRepository = () => {
+      const savedUrl = localStorage.getItem('obviewus.githubBundleUrl') ?? ''
+      const repositoryUrl = window.prompt('Enter the public GitHub OKF bundle repository URL', savedUrl)?.trim()
+      if (!repositoryUrl) return
+      try {
+        const parsedUrl = new URL(repositoryUrl)
+        if (parsedUrl.protocol !== 'https:' || !['github.com', 'www.github.com'].includes(parsedUrl.hostname)) throw new Error('Invalid GitHub URL')
+        localStorage.setItem('obviewus.githubBundleUrl', parsedUrl.toString())
+        onOpenRepository(parsedUrl.toString())
+      } catch {
+        showViewerMessage('Please enter a valid public GitHub repository URL.')
+      }
+    }
+    githubButton.addEventListener('click', openRepository)
+    return () => { githubButton.removeEventListener('click', openRepository); buttonLabel.remove(); githubButton.classList.remove('github-bundle-button') }
+  }, [onOpenRepository])
+}
+
+function useDocumentActions(concepts: Concept[], bundleName: string) {
+  useEffect(() => {
+    const openButton = document.querySelector<HTMLButtonElement>('.open-doc'); if (!openButton) return
+    const bundleLabel = document.querySelector<HTMLElement>('.workspace-select strong'); const bundleEyebrow = document.querySelector<HTMLElement>('.workspace-select .eyebrow'); const breadcrumb = document.querySelector<HTMLElement>('.breadcrumb b'); if (bundleLabel) bundleLabel.textContent = bundleName; if (bundleEyebrow) bundleEyebrow.textContent = 'BUNDLE FOLDER'; if (breadcrumb) breadcrumb.textContent = bundleName.toUpperCase()
+    const openDocument = () => { const title = document.querySelector('.detail-title h2')?.textContent ?? 'Concept document'; const type = document.querySelector('.type-label')?.textContent ?? 'CONCEPT'; const body = concepts.find((concept) => concept.title === title)?.body ?? 'No markdown body available.'; const overlay = document.createElement('div'); overlay.className = 'document-overlay'; overlay.innerHTML = `<article class="document-modal"><button class="document-close" aria-label="Close document">×</button><div class="document-head"><div><span class="type-label">${type}</span><h2>${title}</h2></div><div class="document-tabs"><button class="document-tab active" data-view="source">Markdown</button><button class="document-tab" data-view="preview">Preview</button></div></div><div class="document-panel"><pre class="document-source">${escapeHtml(body)}</pre><div class="document-preview hidden">${renderMarkdownPreview(body)}</div></div></article>`; document.body.appendChild(overlay); const close = () => overlay.remove(); const tabButtons = Array.from(overlay.querySelectorAll<HTMLButtonElement>('.document-tab')); const sourcePanel = overlay.querySelector<HTMLElement>('.document-source'); const previewPanel = overlay.querySelector<HTMLElement>('.document-preview'); tabButtons.forEach((tab) => tab.addEventListener('click', () => { const view = tab.dataset.view ?? 'source'; tabButtons.forEach((button) => button.classList.toggle('active', button === tab)); if (sourcePanel) sourcePanel.classList.toggle('hidden', view !== 'source'); if (previewPanel) previewPanel.classList.toggle('hidden', view !== 'preview'); })); overlay.addEventListener('click', (event) => { if (event.target === overlay || (event.target as HTMLElement).closest('.document-close')) close() }) }
+    openButton.addEventListener('click', openDocument)
+    return () => { openButton.removeEventListener('click', openDocument) }
+  }, [concepts, bundleName])
+}
+
+function App() {
+  const [selectedId, setSelectedId] = useState<string | null>(null); const [query, setQuery] = useState(''); const [activeType, setActiveType] = useState('All types'); const [view, setView] = useState<'graph' | 'list'>('graph'); const [showDetails, setShowDetails] = useState(true); const [concepts, setConcepts] = useState<Concept[]>([]); const [bundleName, setBundleName] = useState('No bundle selected'); const fileInput = useRef<HTMLInputElement>(null)
+  const triggerBundleImport = async () => {
+    if ('go' in window) {
+      const selection = await ChooseBundleFolder()
+      if (selection?.files?.length) {
+        const files = selection.files.map((file: { path: string; content: string }) => new File([file.content], file.path, { type: 'text/markdown' }))
+        const imported = await parseBundleFiles(files)
+        setBundleName(selection.name)
+        if (imported.length > 0) {
+          setConcepts(imported)
+          setSelectedId(imported[0].id)
+          setActiveType('All types')
+          setQuery('')
+        }
+        return
+      }
+      return
+    }
+
+    if ('showDirectoryPicker' in window && window.isSecureContext) {
+      try {
+        const directoryHandle = await (window as typeof window & { showDirectoryPicker?: (options?: { mode?: 'read' | 'readwrite' }) => Promise<FileSystemDirectoryHandle> }).showDirectoryPicker?.({ mode: 'read' })
+        if (!directoryHandle) {
+          fileInput.current?.click()
+          return
+        }
+
+        setBundleName(directoryHandle.name)
+        const files = await readDirectoryFiles(directoryHandle)
+        if (files.length === 0) {
+          return
+        }
+
+        const imported = await parseBundleFiles(files)
+        if (imported.length > 0) {
+          setConcepts(imported)
+          setSelectedId(imported[0].id)
+          setActiveType('All types')
+          setQuery('')
+        }
+        return
+      } catch (error) {
+        const exception = error as DOMException
+        if (exception?.name !== 'AbortError') {
+          console.error('Directory picker failed', error)
+        }
+      }
+    }
+
+    fileInput.current?.click()
+  }
+  const handleBundleImport = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const files = event.target.files
+    if (!files || files.length === 0) return
+    try {
+      const firstPath = files[0].webkitRelativePath
+      if (firstPath) setBundleName(firstPath.split('/')[0])
+      const imported = await parseBundle(files)
+      if (imported.length > 0) {
+        setConcepts(imported)
+        setSelectedId(imported[0].id)
+        setActiveType('All types')
+        setQuery('')
+      }
+    } finally {
+      event.target.value = ''
+    }
+  }
+  const openGitHubBundle = async (repositoryUrl: string) => { try { const bundle = await loadGitHubBundle(repositoryUrl); const imported = await parseBundleFiles(bundle.files); if (!imported.length) throw new Error('This repository has no Markdown concept files. Add and push the OKF bundle, then try again.'); setBundleName(bundle.name); setConcepts(imported); setSelectedId(imported[0].id); setActiveType('All types'); setQuery('') } catch (error) { showViewerMessage(error instanceof Error ? error.message : 'Unable to open the GitHub bundle.') } }
+  const selected = concepts.find((concept) => concept.id === selectedId) ?? concepts[0]; const types = ['All types', ...Array.from(new Set(concepts.map((concept) => concept.type)))]
+  const filtered = useMemo(() => concepts.filter((concept) => (activeType === 'All types' || concept.type === activeType) && `${concept.title} ${concept.description} ${concept.tags.join(' ')}`.toLowerCase().includes(query.toLowerCase())), [activeType, concepts, query]); const visibleIds = new Set(filtered.map((concept) => concept.id)); const links = getGraphLinks(concepts); useMovableNodes(setConcepts, view); useBundleIdentity(bundleName); useAppFooter(); useExternalLinks(openGitHubBundle); useDocumentActions(concepts, bundleName)
+  return <div className="app-shell"><aside className="sidebar"><div className="brand"><div className="brand-mark"><Sparkles size={16} /></div><span>obviewus</span><span className="version">OKF 0.2</span></div><div className="workspace-select"><div><span className="eyebrow">WORKSPACE</span><strong>commerce-bundle</strong></div><ChevronDown size={15} /></div><nav><button className="nav-item active"><Network size={17} />Graph overview</button><button className="nav-item"><BookOpen size={17} />All concepts <span className="nav-count">{concepts.length}</span></button><button className="nav-item"><List size={17} />Recent changes</button></nav><div className="sidebar-section"><span className="eyebrow">CONCEPT TYPES</span>{types.slice(1).map((type) => <button key={type} className="type-row" onClick={() => setActiveType(activeType === type ? 'All types' : type)}><i style={{ background: typeColors[type] ?? '#87909c' }} />{type}<span>{concepts.filter((concept) => concept.type === type).length}</span></button>)}</div><div className="sidebar-bottom"><button className="nav-item"><Settings2 size={17} />Preferences</button><div className="profile"><div className="avatar">AM</div><div><strong>Alex Morgan</strong><small>Local workspace</small></div><ChevronDown size={15} /></div></div></aside><main className="main-content"><header className="topbar"><div><span className="breadcrumb">WORKSPACES / <b>COMMERCE-BUNDLE</b></span><h1>Knowledge graph</h1></div><div className="top-actions"><button className="icon-button" title="Help"><CircleHelp size={18} /></button><button className="icon-button" title="GitHub"><Github size={18} /></button><button className="import-button" onClick={triggerBundleImport}><FileUp size={16} />Open bundle folder</button><input ref={fileInput} type="file" multiple webkitdirectory="" directory="" accept=".md" hidden onChange={handleBundleImport} /></div></header><section className="toolbar"><div className="search"><Search size={16} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search concepts, tags, descriptions..." /><kbd>/</kbd></div><div className="toolbar-divider" /><div className="filter"><Filter size={15} /><select value={activeType} onChange={(event) => setActiveType(event.target.value)}>{types.map((type) => <option key={type}>{type}</option>)}</select></div><div className="segmented"><button className={view === 'graph' ? 'selected' : ''} onClick={() => setView('graph')}><Network size={15} />Graph</button><button className={view === 'list' ? 'selected' : ''} onClick={() => setView('list')}><LayoutGrid size={15} />List</button></div><button className={`detail-toggle ${showDetails ? 'selected' : ''}`} onClick={() => setShowDetails(!showDetails)}><PanelRight size={16} /></button></section><div className={`content-grid ${showDetails ? '' : 'no-details'}`}><section className="canvas-panel">{view === 'graph' ? <div className="graph-canvas"><div className="canvas-label"><span>LIVE GRAPH</span><b>{filtered.length} concepts</b></div>{links.map(([source, target]) => { const a = concepts.find((concept) => concept.id === source); const b = concepts.find((concept) => concept.id === target); return a && b && visibleIds.has(source) && visibleIds.has(target) ? <svg key={`${source}-${target}`} className="edge"><line x1={`${a.x}%`} y1={`${a.y}%`} x2={`${b.x}%`} y2={`${b.y}%`} /></svg> : null })}{filtered.map((concept) => <button key={concept.id} className={`graph-node ${selectedId === concept.id ? 'selected' : ''}`} style={{ left: `${concept.x}%`, top: `${concept.y}%`, '--node-color': typeColors[concept.type] ?? '#87909c' } as React.CSSProperties} onClick={() => setSelectedId(concept.id)}><span className="node-dot" /><span className="node-label">{concept.title}</span><small>{concept.type}</small></button>)}<div className="graph-legend">{types.slice(1, 5).map((type) => <span key={type}><i style={{ background: typeColors[type] }} />{type}</span>)}</div><div className="zoom-controls"><button>+</button><span>100%</span><button>-</button><button>⌖</button></div></div> : <div className="concept-list">{filtered.map((concept) => <button className="list-row" key={concept.id} onClick={() => setSelectedId(concept.id)}><span className="list-icon" style={{ background: typeColors[concept.type] ?? '#87909c' }} /><span><strong>{concept.title}</strong><small>{concept.description}</small></span><em>{concept.type}</em><ChevronDown size={15} /></button>)}</div>}<footer className="canvas-footer"><span><span className="live-dot" />Synced just now</span><span>Drag to pan <b>·</b> Scroll to zoom</span></footer></section>{showDetails && selected && <aside className="details-panel"><div className="details-head"><span className="eyebrow">CONCEPT DETAILS</span><button className="close-button" onClick={() => setShowDetails(false)}><X size={17} /></button></div><div className="detail-title"><div className="large-icon" style={{ background: `${typeColors[selected.type] ?? '#87909c'}20`, color: typeColors[selected.type] ?? '#87909c' }}><Sparkles size={20} /></div><div><span className="type-label" style={{ color: typeColors[selected.type] ?? '#87909c' }}>{selected.type.toUpperCase()}</span><h2>{selected.title}</h2></div></div><p className="detail-description">{selected.description}</p><div className="badges"><span className={`badge ${selected.status}`}>{selected.status}</span><span className={`badge ${selected.trust}`}>{selected.trust}</span>{selected.stale && <span className="badge stale">stale</span>}</div><div className="detail-block"><span className="eyebrow">TAGS</span><div className="tags">{selected.tags.map((tag) => <span key={tag}>#{tag}</span>)}</div></div><div className="detail-block"><span className="eyebrow">PROVENANCE</span><div className="meta-row"><span>Generated by</span><strong>{selected.generated ?? 'Unknown'}</strong></div>{selected.resource && <div className="resource"><ExternalLink size={14} /><a href="#resource">{selected.resource}</a></div>}</div><div className="detail-block"><span className="eyebrow">DOCUMENT PREVIEW</span><div className="markdown-preview">{selected.body.split('\n').slice(0, 4).map((line, index) => <p key={index}>{line.replace(/^#+\s*/, '')}</p>)}</div></div><button className="open-doc">Open full document <ExternalLink size={15} /></button></aside>}</div></main></div>
+}
+
+export default App

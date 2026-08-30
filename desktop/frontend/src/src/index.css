@@ -1,0 +1,7 @@
+@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;700&display=swap');
+:root { font-family: 'DM Sans', 'Segoe UI', sans-serif; color: #17212b; background: #f6f7f9; font-synthesis: none; text-rendering: optimizeLegibility; -webkit-font-smoothing: antialiased; }
+* { box-sizing: border-box; }
+body { margin: 0; min-width: 1024px; }
+#root { min-height: 100vh; }
+button, input, select { font: inherit; }
+button { cursor: pointer; }
