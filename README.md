@@ -2,6 +2,9 @@
 
 **obviewus** is a viewer for OKF 0.2 knowledge bundles. It opens Markdown bundles from a local folder or directly from a public GitHub repository and presents their concepts as an interactive graph.
 
+![Graph view of a bundle, with the concept detail panel open](docs/screenshots/graph-view.png)
+![Document viewer with Markdown source, rendered preview, and read aloud](docs/screenshots/document-view.png)
+
 ## Features
 
 - Open a local OKF bundle folder
