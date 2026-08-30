@@ -3,3 +3,9 @@
 import {main} from '../models';
 
 export function ChooseBundleFolder():Promise<main.BundleSelection>;
+
+export function GetConfig():Promise<main.Config>;
+
+export function SaveConfig(arg1:main.Config):Promise<void>;
+
+export function SpeakText(arg1:string):Promise<main.SpeechResult>;

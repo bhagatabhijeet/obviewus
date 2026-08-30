@@ -4,6 +4,7 @@
 .speaking-icon svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.8; }
 .speaking-icon.speaking { animation: speaking-pulse .8s ease-in-out infinite alternate; }
 .document-preview { scroll-behavior: smooth; }
+.preferences-modal { width: min(440px, 100%); }.preferences-field { display: block; margin: 16px 0 0; color: #a7bbca; font-size: 11px; }.preferences-field input { display: block; width: 100%; margin-top: 6px; padding: 9px 10px; border: 1px solid #30455b; border-radius: 6px; background: #0d1a28; color: #edf5fb; font-size: 12px; }.preferences-field input:focus { outline: none; border-color: #63c3d2; }.preferences-hint { margin: 14px 0 0; color: #7890a6; font-size: 10px; line-height: 1.5; }.preferences-actions { margin-top: 20px; display: flex; justify-content: flex-end; }.preferences-save { padding: 9px 16px; border-radius: 6px; background: #63c3d2; color: #07151c; font-size: 11px; font-weight: 700; }
 .speech-word.active { color: #07151c; background: #63c3d2; border-radius: 3px; padding: 0 2px; box-shadow: 0 0 0 2px #63c3d233; }
 @keyframes speaking-pulse { from { transform: translateY(1px) scale(.94); opacity: .72; } to { transform: translateY(-1px) scale(1.08); opacity: 1; } }
 .graph-canvas.panning { cursor: grabbing; }

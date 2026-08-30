@@ -2,7 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Accessibility, BookOpen, ChevronDown, CircleHelp, ExternalLink, FileUp, Filter, GitBranch as Github, LayoutGrid, List, Network, PanelRight, Search, Settings2, BrainCircuit as Sparkles, X } from 'lucide-react'
 import { parseBundleFiles } from './kb-parser'
 import './App.css'
-import { ChooseBundleFolder } from '../wailsjs/go/main/App'
+import { ChooseBundleFolder, GetConfig, SaveConfig, SpeakText } from '../wailsjs/go/main/App'
+import { main } from '../wailsjs/go/models'
 
 declare module 'react' {
   interface InputHTMLAttributes<T> {
@@ -24,6 +25,7 @@ const sampleConcepts: Concept[] = [] /*
 */
 const sampleLinks: string[][] = []
 const typeColors: Record<string, string> = { Dataset: '#f06b42', Table: '#4f8cff', Metric: '#d99a2b', Playbook: '#2caa88', Reference: '#a267d8', 'Attested Computation': '#e05b82' }
+const defaultElevenLabsVoiceIdHint = '21m00Tcm4TlvDq8ikWAM (Rachel, used if left blank)'
 
 function getGraphLinks(concepts: Concept[]): string[][] {
   if (concepts === sampleConcepts) return sampleLinks
@@ -276,6 +278,13 @@ function prepareSpeechPreview(preview: HTMLElement): { text: string; words: HTML
   return { text, words }
 }
 
+function buildWordStartTimes(text: string, alignment: main.SpeechAlignment): number[] {
+  const starts = alignment.characterStartTimesSeconds; const lastStart = starts[starts.length - 1] ?? 0
+  const timings: number[] = []; const pattern = /\S+/g; let match: RegExpExecArray | null
+  while ((match = pattern.exec(text))) timings.push(starts[match.index] ?? lastStart)
+  return timings
+}
+
 function useSpeechControls() {
   useEffect(() => {
     const observer = new MutationObserver(() => {
@@ -284,12 +293,70 @@ function useSpeechControls() {
         const head = overlay.querySelector<HTMLElement>('.document-head'); const tabs = overlay.querySelector<HTMLElement>('.document-tabs'); if (!head || !tabs) return
         const icon = document.createElement('span'); icon.className = 'speaking-icon'; icon.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="6" r="3"/><path d="M4 20c.4-3.4 2.1-5 5-5s4.6 1.6 5 5M16 8l2 2 3-3"/></svg>'; const button = document.createElement('button'); button.className = 'listen-button'; button.append(icon, 'Read aloud'); button.title = 'Read this document aloud'; head.insertBefore(button, tabs)
         let activeUtterance: SpeechSynthesisUtterance | null = null
-        button.addEventListener('click', () => { if (!('speechSynthesis' in window)) { showViewerMessage('Text-to-speech is not available on this device.'); return }; if (window.speechSynthesis.speaking && !window.speechSynthesis.paused && activeUtterance) { window.speechSynthesis.pause(); icon.classList.remove('speaking'); button.lastChild!.textContent = 'Resume'; return }; if (window.speechSynthesis.paused && activeUtterance) { window.speechSynthesis.resume(); icon.classList.add('speaking'); button.lastChild!.textContent = 'Pause'; return }; const preview = overlay.querySelector<HTMLElement>('.document-preview'); if (!preview) return; tabs.querySelector<HTMLButtonElement>('[data-view="preview"]')?.click(); const prepared = prepareSpeechPreview(preview); const text = prepared.text; activeUtterance = new SpeechSynthesisUtterance(text); activeUtterance.rate = 0.86; activeUtterance.pitch = 1.03; activeUtterance.voice = window.speechSynthesis.getVoices().find((voice) => /Microsoft.*(Natural|Online)|Google US English|Samantha|Daniel/i.test(voice.name) && voice.lang.startsWith('en')) ?? window.speechSynthesis.getVoices().find((voice) => voice.lang.startsWith('en')) ?? null; activeUtterance.onboundary = (event) => { const wordIndex = (text.slice(0, event.charIndex).match(/\S+/g)?.length ?? 1) - 1; prepared.words.forEach((word) => word.classList.remove('active')); const word = prepared.words[wordIndex]; if (word) { word.classList.add('active'); word.scrollIntoView({ behavior: 'smooth', block: 'center' }) } }; activeUtterance.onend = () => { activeUtterance = null; icon.classList.remove('speaking'); button.lastChild!.textContent = 'Read aloud' }; activeUtterance.onerror = activeUtterance.onend; window.speechSynthesis.cancel(); window.speechSynthesis.speak(activeUtterance); icon.classList.add('speaking'); button.lastChild!.textContent = 'Pause' })
-        overlay.querySelector('.document-close')?.addEventListener('click', () => { activeUtterance = null; icon.classList.remove('speaking'); window.speechSynthesis.cancel() })
+        let activeAudio: HTMLAudioElement | null = null
+        const resetIcon = () => { icon.classList.remove('speaking'); button.lastChild!.textContent = 'Read aloud' }
+        const speakWithElevenLabs = async (prepared: { text: string; words: HTMLElement[] }) => {
+          const result = await SpeakText(prepared.text)
+          const audio = new Audio(`data:audio/mpeg;base64,${result.audioBase64}`)
+          activeAudio = audio
+          const wordStarts = buildWordStartTimes(prepared.text, result.alignment)
+          let wordCursor = 0
+          audio.ontimeupdate = () => { const time = audio.currentTime; while (wordCursor + 1 < wordStarts.length && wordStarts[wordCursor + 1] <= time) wordCursor++; prepared.words.forEach((word) => word.classList.remove('active')); const word = prepared.words[wordCursor]; if (word) { word.classList.add('active'); word.scrollIntoView({ behavior: 'smooth', block: 'center' }) } }
+          audio.onended = () => { activeAudio = null; resetIcon(); prepared.words.forEach((word) => word.classList.remove('active')) }
+          audio.onerror = () => { activeAudio = null; resetIcon(); showViewerMessage('ElevenLabs playback failed.') }
+          await audio.play()
+          icon.classList.add('speaking'); button.lastChild!.textContent = 'Pause'
+        }
+        const speakWithBrowserVoice = (prepared: { text: string; words: HTMLElement[] }) => {
+          if (!('speechSynthesis' in window)) { showViewerMessage('Text-to-speech is not available on this device.'); return }
+          const text = prepared.text
+          activeUtterance = new SpeechSynthesisUtterance(text); activeUtterance.rate = 0.86; activeUtterance.pitch = 1.03; activeUtterance.voice = window.speechSynthesis.getVoices().find((voice) => /Microsoft.*(Natural|Online)|Google US English|Samantha|Daniel/i.test(voice.name) && voice.lang.startsWith('en')) ?? window.speechSynthesis.getVoices().find((voice) => voice.lang.startsWith('en')) ?? null
+          activeUtterance.onboundary = (event) => { const wordIndex = (text.slice(0, event.charIndex).match(/\S+/g)?.length ?? 1) - 1; prepared.words.forEach((word) => word.classList.remove('active')); const word = prepared.words[wordIndex]; if (word) { word.classList.add('active'); word.scrollIntoView({ behavior: 'smooth', block: 'center' }) } }
+          activeUtterance.onend = () => { activeUtterance = null; resetIcon() }; activeUtterance.onerror = activeUtterance.onend
+          window.speechSynthesis.cancel(); window.speechSynthesis.speak(activeUtterance); icon.classList.add('speaking'); button.lastChild!.textContent = 'Pause'
+        }
+        button.addEventListener('click', async () => {
+          if (activeAudio) { if (!activeAudio.paused) { activeAudio.pause(); icon.classList.remove('speaking'); button.lastChild!.textContent = 'Resume' } else { await activeAudio.play(); icon.classList.add('speaking'); button.lastChild!.textContent = 'Pause' }; return }
+          if (window.speechSynthesis?.speaking && !window.speechSynthesis.paused && activeUtterance) { window.speechSynthesis.pause(); icon.classList.remove('speaking'); button.lastChild!.textContent = 'Resume'; return }
+          if (window.speechSynthesis?.paused && activeUtterance) { window.speechSynthesis.resume(); icon.classList.add('speaking'); button.lastChild!.textContent = 'Pause'; return }
+          const preview = overlay.querySelector<HTMLElement>('.document-preview'); if (!preview) return
+          tabs.querySelector<HTMLButtonElement>('[data-view="preview"]')?.click()
+          const prepared = prepareSpeechPreview(preview); if (!prepared.text) return
+          const config = await GetConfig().catch(() => null)
+          if (config?.elevenLabsApiKey) {
+            try { await speakWithElevenLabs(prepared); return } catch (error) { showViewerMessage(error instanceof Error ? error.message : 'ElevenLabs voice failed, check your API key in Preferences.'); resetIcon() }
+            return
+          }
+          speakWithBrowserVoice(prepared)
+        })
+        overlay.querySelector('.document-close')?.addEventListener('click', () => { activeUtterance = null; window.speechSynthesis?.cancel(); activeAudio?.pause(); activeAudio = null; resetIcon() })
       })
     })
     observer.observe(document.body, { childList: true, subtree: true })
     return () => { observer.disconnect(); window.speechSynthesis?.cancel() }
+  }, [])
+}
+
+function usePreferencesPanel() {
+  useEffect(() => {
+    const button = Array.from(document.querySelectorAll<HTMLButtonElement>('.nav-item')).find((item) => item.textContent?.includes('Preferences'))
+    if (!button) return
+    const openPreferences = async () => {
+      document.querySelector('.preferences-overlay')?.remove()
+      const config = await GetConfig().catch(() => null)
+      const overlay = document.createElement('div'); overlay.className = 'document-overlay preferences-overlay'
+      overlay.innerHTML = `<article class="document-modal preferences-modal"><button class="document-close" aria-label="Close preferences">×</button><div class="document-head"><div><span class="type-label">SETTINGS</span><h2>Preferences</h2></div></div><label class="preferences-field">ElevenLabs API key<input type="password" class="preferences-key" placeholder="sk_..." autocomplete="off" /></label><label class="preferences-field">ElevenLabs voice ID<input type="text" class="preferences-voice" placeholder="${defaultElevenLabsVoiceIdHint}" /></label><p class="preferences-hint">Leave the API key blank to use your browser's built-in voice for Read aloud. Your key stays on this device and is only sent to ElevenLabs.</p><div class="preferences-actions"><button class="preferences-save">Save</button></div></article>`
+      document.body.appendChild(overlay)
+      const keyInput = overlay.querySelector<HTMLInputElement>('.preferences-key')!; const voiceInput = overlay.querySelector<HTMLInputElement>('.preferences-voice')!
+      keyInput.value = config?.elevenLabsApiKey ?? ''; voiceInput.value = config?.elevenLabsVoiceId ?? ''
+      const close = () => overlay.remove()
+      overlay.addEventListener('click', (event) => { if (event.target === overlay || (event.target as HTMLElement).closest('.document-close')) close() })
+      overlay.querySelector('.preferences-save')?.addEventListener('click', async () => {
+        try { await SaveConfig({ elevenLabsApiKey: keyInput.value.trim(), elevenLabsVoiceId: voiceInput.value.trim() }); showViewerMessage('Preferences saved.'); close() } catch (error) { showViewerMessage(error instanceof Error ? error.message : 'Unable to save preferences.') }
+      })
+    }
+    button.addEventListener('click', openPreferences)
+    return () => button.removeEventListener('click', openPreferences)
   }, [])
 }
 
@@ -366,7 +433,7 @@ function App() {
   const openGitHubBundle = async (repositoryUrl: string) => { try { const bundle = await loadGitHubBundle(repositoryUrl); currentBundleFiles.current = bundle.files; const imported = await parseBundleFiles(bundle.files); if (!imported.length) throw new Error('This repository has no Markdown concept files. Add and push the OKF bundle, then try again.'); setBundleName(bundle.name); setConcepts(imported); setSelectedId(imported[0].id); setActiveType('All types'); setQuery('') } catch (error) { showViewerMessage(error instanceof Error ? error.message : 'Unable to open the GitHub bundle.') } }
   const reloadGraph = async () => { if (!currentBundleFiles.current.length) { showViewerMessage('Open a bundle before reloading the graph.'); return } const imported = await parseBundleFiles(currentBundleFiles.current); setConcepts(imported); setSelectedId(imported[0]?.id ?? null); setActiveType('All types'); setQuery('') }
   const selected = concepts.find((concept) => concept.id === selectedId) ?? concepts[0]; const types = ['All types', ...Array.from(new Set(concepts.map((concept) => concept.type)))]
-  const filtered = useMemo(() => concepts.filter((concept) => (activeType === 'All types' || concept.type === activeType) && `${concept.title} ${concept.description} ${concept.tags.join(' ')}`.toLowerCase().includes(query.toLowerCase())), [activeType, concepts, query]); const visibleIds = new Set(filtered.map((concept) => concept.id)); const links = getGraphLinks(concepts); useMovableNodes(setConcepts, view); useGraphViewport(view); useBundleIdentity(bundleName); useAppFooter(); useReloadControl(reloadGraph); useExternalLinks(openGitHubBundle); useDocumentActions(concepts, bundleName); useSpeechControls()
+  const filtered = useMemo(() => concepts.filter((concept) => (activeType === 'All types' || concept.type === activeType) && `${concept.title} ${concept.description} ${concept.tags.join(' ')}`.toLowerCase().includes(query.toLowerCase())), [activeType, concepts, query]); const visibleIds = new Set(filtered.map((concept) => concept.id)); const links = getGraphLinks(concepts); useMovableNodes(setConcepts, view); useGraphViewport(view); useBundleIdentity(bundleName); useAppFooter(); useReloadControl(reloadGraph); useExternalLinks(openGitHubBundle); useDocumentActions(concepts, bundleName); useSpeechControls(); usePreferencesPanel()
   return <div className="app-shell"><aside className="sidebar"><div className="brand"><div className="brand-mark"><Sparkles size={16} /></div><span>obviewus</span><span className="version">OKF 0.2</span></div><div className="workspace-select"><div><span className="eyebrow">WORKSPACE</span><strong>commerce-bundle</strong></div><ChevronDown size={15} /></div><nav><button className="nav-item active"><Network size={17} />Graph overview</button><button className="nav-item"><BookOpen size={17} />All concepts <span className="nav-count">{concepts.length}</span></button><button className="nav-item"><List size={17} />Recent changes</button></nav><div className="sidebar-section"><span className="eyebrow">CONCEPT TYPES</span>{types.slice(1).map((type) => <button key={type} className="type-row" onClick={() => setActiveType(activeType === type ? 'All types' : type)}><i style={{ background: typeColors[type] ?? '#87909c' }} />{type}<span>{concepts.filter((concept) => concept.type === type).length}</span></button>)}</div><div className="sidebar-bottom"><button className="nav-item"><Settings2 size={17} />Preferences</button><div className="profile"><div className="avatar">AM</div><div><strong>Alex Morgan</strong><small>Local workspace</small></div><ChevronDown size={15} /></div></div></aside><main className="main-content"><header className="topbar"><div><span className="breadcrumb">WORKSPACES / <b>COMMERCE-BUNDLE</b></span><h1>Knowledge graph</h1></div><div className="top-actions"><button className="icon-button" title="Help"><CircleHelp size={18} /></button><button className="icon-button" title="GitHub"><Github size={18} /></button><button className="import-button" onClick={triggerBundleImport}><FileUp size={16} />Open bundle folder</button><input ref={fileInput} type="file" multiple webkitdirectory="" directory="" accept=".md" hidden onChange={handleBundleImport} /></div></header><section className="toolbar"><div className="search"><Search size={16} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search concepts, tags, descriptions..." /><kbd>/</kbd></div><div className="toolbar-divider" /><div className="filter"><Filter size={15} /><select value={activeType} onChange={(event) => setActiveType(event.target.value)}>{types.map((type) => <option key={type}>{type}</option>)}</select></div><div className="segmented"><button className={view === 'graph' ? 'selected' : ''} onClick={() => setView('graph')}><Network size={15} />Graph</button><button className={view === 'list' ? 'selected' : ''} onClick={() => setView('list')}><LayoutGrid size={15} />List</button></div><button className={`detail-toggle ${showDetails ? 'selected' : ''}`} onClick={() => setShowDetails(!showDetails)}><PanelRight size={16} /></button></section><div className={`content-grid ${showDetails ? '' : 'no-details'}`}><section className="canvas-panel">{view === 'graph' ? <div className="graph-canvas"><div className="canvas-label"><span>LIVE GRAPH</span><b>{filtered.length} concepts</b></div>{links.map(([source, target]) => { const a = concepts.find((concept) => concept.id === source); const b = concepts.find((concept) => concept.id === target); return a && b && visibleIds.has(source) && visibleIds.has(target) ? <svg key={`${source}-${target}`} className="edge"><line x1={`${a.x}%`} y1={`${a.y}%`} x2={`${b.x}%`} y2={`${b.y}%`} /></svg> : null })}{filtered.map((concept) => <button key={concept.id} className={`graph-node ${selectedId === concept.id ? 'selected' : ''}`} style={{ left: `${concept.x}%`, top: `${concept.y}%`, '--node-color': typeColors[concept.type] ?? '#87909c' } as React.CSSProperties} onClick={() => setSelectedId(concept.id)}><span className="node-dot" /><span className="node-label">{concept.title}</span><small>{concept.type}</small></button>)}<div className="graph-legend">{types.slice(1, 5).map((type) => <span key={type}><i style={{ background: typeColors[type] }} />{type}</span>)}</div><div className="zoom-controls"><button>+</button><span>100%</span><button>-</button><button>⌖</button></div></div> : <div className="concept-list">{filtered.map((concept) => <button className="list-row" key={concept.id} onClick={() => setSelectedId(concept.id)}><span className="list-icon" style={{ background: typeColors[concept.type] ?? '#87909c' }} /><span><strong>{concept.title}</strong><small>{concept.description}</small></span><em>{concept.type}</em><ChevronDown size={15} /></button>)}</div>}<footer className="canvas-footer"><span><span className="live-dot" />Synced just now</span><span>Drag to pan <b>·</b> Scroll to zoom</span></footer></section>{showDetails && selected && <aside className="details-panel"><div className="details-head"><span className="eyebrow">CONCEPT DETAILS</span><button className="close-button" onClick={() => setShowDetails(false)}><X size={17} /></button></div><div className="detail-title"><div className="large-icon" style={{ background: `${typeColors[selected.type] ?? '#87909c'}20`, color: typeColors[selected.type] ?? '#87909c' }}><Sparkles size={20} /></div><div><span className="type-label" style={{ color: typeColors[selected.type] ?? '#87909c' }}>{selected.type.toUpperCase()}</span><h2>{selected.title}</h2></div></div><p className="detail-description">{selected.description}</p><div className="badges"><span className={`badge ${selected.status}`}>{selected.status}</span><span className={`badge ${selected.trust}`}>{selected.trust}</span>{selected.stale && <span className="badge stale">stale</span>}</div><div className="detail-block"><span className="eyebrow">TAGS</span><div className="tags">{selected.tags.map((tag) => <span key={tag}>#{tag}</span>)}</div></div><div className="detail-block"><span className="eyebrow">PROVENANCE</span><div className="meta-row"><span>Generated by</span><strong>{selected.generated ?? 'Unknown'}</strong></div>{selected.resource && <div className="resource"><ExternalLink size={14} /><a href="#resource">{selected.resource}</a></div>}</div><div className="detail-block"><span className="eyebrow">DOCUMENT PREVIEW</span><div className="markdown-preview">{selected.body.split('\n').slice(0, 4).map((line, index) => <p key={index}>{line.replace(/^#+\s*/, '')}</p>)}</div></div><button className="open-doc">Open full document <ExternalLink size={15} /></button></aside>}</div></main></div>
 }
 

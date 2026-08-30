@@ -5,3 +5,15 @@
 export function ChooseBundleFolder() {
   return window['go']['main']['App']['ChooseBundleFolder']();
 }
+
+export function GetConfig() {
+  return window['go']['main']['App']['GetConfig']();
+}
+
+export function SaveConfig(arg1) {
+  return window['go']['main']['App']['SaveConfig'](arg1);
+}
+
+export function SpeakText(arg1) {
+  return window['go']['main']['App']['SpeakText'](arg1);
+}
