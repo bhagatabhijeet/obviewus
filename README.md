@@ -10,6 +10,7 @@
 - Drag nodes and pan the graph canvas
 - Zoom, reset, search, and filter concepts
 - Read Markdown source and rendered preview
+- Read the rendered preview aloud with word highlighting and automatic scrolling
 - View relationships created from Markdown links
 
 ## Web development

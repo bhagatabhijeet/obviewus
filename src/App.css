@@ -1,3 +1,11 @@
+.listen-button { border: 1px solid #385267; background: #1d3446; color: #d9f4fa; padding: 7px 12px; border-radius: 5px; font-size: 11px; cursor: pointer; }
+.listen-button:hover { background: #28465a; }
+.speaking-icon { display: inline-flex; width: 15px; height: 15px; align-items: center; justify-content: center; }
+.speaking-icon svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.8; }
+.speaking-icon.speaking { animation: speaking-pulse .8s ease-in-out infinite alternate; }
+.document-preview { scroll-behavior: smooth; }
+.speech-word.active { color: #07151c; background: #63c3d2; border-radius: 3px; padding: 0 2px; box-shadow: 0 0 0 2px #63c3d233; }
+@keyframes speaking-pulse { from { transform: translateY(1px) scale(.94); opacity: .72; } to { transform: translateY(-1px) scale(1.08); opacity: 1; } }
 .graph-canvas.panning { cursor: grabbing; }
 .graph-canvas .edge { transform: translate(var(--pan-x, 0px), var(--pan-y, 0px)) scale(var(--zoom, 1)); transform-origin: center; }
 .graph-canvas .graph-node { transform: translate(calc(-50% + var(--pan-x, 0px)), calc(-50% + var(--pan-y, 0px))) scale(var(--zoom, 1)); }
