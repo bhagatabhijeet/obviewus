@@ -158,7 +158,11 @@ function useAppFooter() {
     document.querySelector('.profile')?.remove()
     const footer = document.createElement('footer')
     footer.className = 'app-footer'
-    footer.textContent = 'obviewus v0.1.0'
+    footer.append('obviewus v0.1.0 · made with ')
+    const heart = document.createElement('span')
+    heart.className = 'footer-heart'
+    heart.textContent = '♥'
+    footer.append(heart, ' by Abhijeet Bhagat')
     document.body.appendChild(footer)
     return () => footer.remove()
   }, [])
