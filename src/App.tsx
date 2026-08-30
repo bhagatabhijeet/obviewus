@@ -229,18 +229,33 @@ function useExternalLinks(onOpenRepository: (url: string) => void) {
     const buttonLabel = document.createElement('span')
     buttonLabel.textContent = 'Open bundle on GitHub'
     githubButton.appendChild(buttonLabel)
-    const openRepository = () => {
-      const savedUrl = localStorage.getItem('obviewus.githubBundleUrl') ?? ''
-      const repositoryUrl = window.prompt('Enter the public GitHub OKF bundle repository URL', savedUrl)?.trim()
+    const submitRepositoryUrl = (value: string, close: () => void) => {
+      const repositoryUrl = value.trim()
       if (!repositoryUrl) return
       try {
         const parsedUrl = new URL(repositoryUrl)
         if (parsedUrl.protocol !== 'https:' || !['github.com', 'www.github.com'].includes(parsedUrl.hostname)) throw new Error('Invalid GitHub URL')
         localStorage.setItem('obviewus.githubBundleUrl', parsedUrl.toString())
+        close()
         onOpenRepository(parsedUrl.toString())
       } catch {
         showViewerMessage('Please enter a valid public GitHub repository URL.')
       }
+    }
+    const openRepository = () => {
+      document.querySelector('.github-url-overlay')?.remove()
+      const savedUrl = localStorage.getItem('obviewus.githubBundleUrl') ?? ''
+      const overlay = document.createElement('div'); overlay.className = 'document-overlay github-url-overlay'
+      overlay.innerHTML = `<article class="document-modal preferences-modal"><button class="document-close" aria-label="Close">×</button><div class="document-head"><div><span class="type-label">GITHUB</span><h2>Open bundle on GitHub</h2></div></div><label class="preferences-field">Repository URL<input type="text" class="github-url-input" placeholder="https://github.com/owner/repository" /></label><div class="preferences-actions"><button class="preferences-save">Open</button></div></article>`
+      document.body.appendChild(overlay)
+      const input = overlay.querySelector<HTMLInputElement>('.github-url-input')!
+      input.value = savedUrl
+      const close = () => overlay.remove()
+      overlay.addEventListener('click', (event) => { if (event.target === overlay || (event.target as HTMLElement).closest('.document-close')) close() })
+      const submit = () => submitRepositoryUrl(input.value, close)
+      overlay.querySelector('.preferences-save')?.addEventListener('click', submit)
+      input.addEventListener('keydown', (event) => { if (event.key === 'Enter') submit() })
+      input.focus()
     }
     githubButton.addEventListener('click', openRepository)
     return () => { githubButton.removeEventListener('click', openRepository); buttonLabel.remove(); githubButton.classList.remove('github-bundle-button') }
